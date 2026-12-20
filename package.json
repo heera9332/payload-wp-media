@@ -1,9 +1,19 @@
 {
-  "name": "payload-wp-media",
+  "name": "@zoro-dev/payload-wordpress-media",
   "version": "1.0.0",
-  "description": "A blank template to get started with Payload 3.0",
+  "description": "Payload CMS 3.x plugin that uses the WordPress Media Library (via the WordPress REST API) as an external media storage provider.",
   "license": "MIT",
   "type": "module",
+  "keywords": [
+    "payload",
+    "payloadcms",
+    "payload-plugin",
+    "wordpress",
+    "media",
+    "storage",
+    "upload",
+    "nextjs"
+  ],
   "exports": {
     ".": {
       "import": "./src/index.ts",
@@ -19,30 +29,40 @@
       "import": "./src/exports/rsc.ts",
       "types": "./src/exports/rsc.ts",
       "default": "./src/exports/rsc.ts"
+    },
+    "./types": {
+      "types": "./src/exports/types.ts"
     }
   },
   "main": "./src/index.ts",
   "types": "./src/index.ts",
   "files": [
-    "dist"
+    "dist",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
   ],
   "scripts": {
-    "build": "pnpm copyfiles && pnpm build:types && pnpm build:swc",
+    "build": "npm run clean && npm run copyfiles && npm run build:types && npm run build:swc",
     "build:swc": "swc ./src -d ./dist --config-file .swcrc --strip-leading-paths",
-    "build:types": "tsc --outDir dist --rootDir ./src",
-    "clean": "rimraf {dist,*.tsbuildinfo}",
+    "build:types": "tsc --project tsconfig.build.json",
+    "clean": "rimraf dist *.tsbuildinfo",
     "copyfiles": "copyfiles -u 1 \"src/**/*.{html,css,scss,ttf,woff,woff2,eot,svg,jpg,png,json}\" dist/",
     "dev": "next dev dev --turbo",
-    "dev:generate-importmap": "pnpm dev:payload generate:importmap",
-    "dev:generate-types": "pnpm dev:payload generate:types",
+    "dev:generate-importmap": "npm run dev:payload -- generate:importmap",
+    "dev:generate-types": "npm run dev:payload -- generate:types",
     "dev:payload": "cross-env PAYLOAD_CONFIG_PATH=./dev/payload.config.ts payload",
-    "generate:importmap": "pnpm dev:generate-importmap",
-    "generate:types": "pnpm dev:generate-types",
+    "format": "prettier --write \"src/**/*.{ts,tsx}\" \"tests/**/*.ts\"",
+    "format:check": "prettier --check \"src/**/*.{ts,tsx}\" \"tests/**/*.ts\"",
+    "generate:importmap": "npm run dev:generate-importmap",
+    "generate:types": "npm run dev:generate-types",
     "lint": "eslint",
-    "lint:fix": "eslint ./src --fix",
-    "test": "pnpm test:int && pnpm test:e2e",
+    "lint:fix": "eslint ./src ./tests --fix",
+    "prepublishOnly": "npm run build",
+    "test": "vitest run",
     "test:e2e": "playwright test",
-    "test:int": "vitest"
+    "test:int": "vitest run",
+    "typecheck": "tsc --project tsconfig.build.json --noEmit"
   },
   "devDependencies": {
     "@eslint/eslintrc": "^3.2.0",
@@ -87,6 +107,7 @@
     "pnpm": "^9 || ^10 || ^11"
   },
   "publishConfig": {
+    "access": "public",
     "exports": {
       ".": {
         "import": "./dist/index.js",
@@ -102,6 +123,9 @@
         "import": "./dist/exports/rsc.js",
         "types": "./dist/exports/rsc.d.ts",
         "default": "./dist/exports/rsc.js"
+      },
+      "./types": {
+        "types": "./dist/exports/types.d.ts"
       }
     },
     "main": "./dist/index.js",

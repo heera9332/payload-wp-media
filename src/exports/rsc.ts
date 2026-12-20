@@ -1,1 +1,1 @@
-export { BeforeDashboardServer } from '../components/BeforeDashboardServer.js'
+export { MediaSettings } from '../admin/MediaSettings.js'

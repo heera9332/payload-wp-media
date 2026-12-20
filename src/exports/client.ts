@@ -1,1 +1,2 @@
-export { BeforeDashboardClient } from '../components/BeforeDashboardClient.js'
+export { ConnectionStatus, type ConnectionStatusProps } from '../admin/ConnectionStatus.js'
+export { SyncMedia } from '../admin/SyncMedia.js'

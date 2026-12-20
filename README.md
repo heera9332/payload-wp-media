@@ -1,218 +1,346 @@
-# Payload Plugin Template
+# @zoro-dev/payload-wordpress-media
 
-A template repo to create a [Payload CMS](https://payloadcms.com) plugin.
+Production-ready **Payload CMS 3.x** plugin that uses the **WordPress Media Library** (via the standard WordPress REST API) as an external media storage provider.
 
-Payload is built with a robust infrastructure intended to support Plugins with ease. This provides a simple, modular, and reusable way for developers to extend the core capabilities of Payload.
+Payload continues to manage your Media collection, relationships, and editorial experience, while WordPress stores and serves the actual media files directly from `https://media.example.com/wp-content/uploads/...`.
 
-To build your own Payload plugin, all you need is:
+No companion WordPress plugin is required.
 
-- An understanding of the basic Payload concepts
-- And some JavaScript/Typescript experience
+---
 
-## Background
+## Features
 
-Here is a short recap on how to integrate plugins with Payload, to learn more visit the [plugin overview page](https://payloadcms.com/docs/plugins/overview).
+- Direct binary & streamed uploads to `/wp-json/wp/v2/media` (no base64 encoding)
+- Clean, extensible `MediaStorageAdapter` architecture + standalone `WordPressClient`
+- WordPress Application Password authentication (HTTP Basic Auth, strictly server-side)
+- Remote deletion (`?force=true` configurable) with explicit error handling and optional `continueOnError`
+- Safe media replacement strategy (uploads replacement first, preserves metadata, removes old attachment)
+- WordPress metadata sync (`attachmentId`, `url`, `filename`, `mimeType`, `slug`, `date`, `altText`, `caption`, `description`, `sizes`, `syncedAt`)
+- Unique `wordpress.attachmentId` key for idempotent imports/updates
+- Paginated WordPress media synchronization (`X-WP-Total`, `X-WP-TotalPages`)
+- Read-only orphan detection (`findOrphanedWordPressMedia()`)
+- Connection & capability test (`testWordPressConnection()`)
+- Custom typed error hierarchy (`WordPressMediaError`, `WordPressAuthenticationError`, `WordPressUploadError`, `WordPressDeleteError`, `WordPressSyncError`, `WordPressConnectionError`)
+- Controlled retries with exponential backoff (`408, 429, 500, 502, 503, 504`) and `AbortController` timeouts
+- Security hardening: SSRF protection, filename sanitization, MIME validation, secret-redacting logger
+- Admin dashboard status widget (`ConnectionStatus` / `MediaSettings`) and authenticated API endpoints
+- Direct WordPress URLs (no proxying by default; optional `proxy: true`)
+- Payload CLI bin script (`wordpress-media:sync`)
 
-### How to install a plugin
+---
 
-To install any plugin, simply add it to your payload.config() in the Plugin array.
+## Installation
+
+```bash
+npm install @zoro-dev/payload-wordpress-media
+```
+
+Peer dependency: `payload` `^3.90.0` (Node.js `>=20.18.1`).
+
+---
+
+## WordPress Configuration
+
+1. **Create a dedicated WordPress user** (for example, `payload-media`) with at least **Author** or **Editor** permissions (`upload_files`, `delete_posts`, and `delete_others_posts` if deleting media uploaded by other users).
+2. **Generate an Application Password**:
+   - In WordPress Admin, go to **Users → Profile → Application Passwords**.
+   - Enter a name (e.g., `Payload CMS`) and click **Add New Application Password**.
+   - Copy the generated password immediately.
+3. **Ensure the REST API is enabled**:
+   - Verify `https://media.example.com/wp-json/wp/v2/media` is reachable and not blocked by security plugins or firewalls.
+   - Ensure your web server forwards the `Authorization` header to PHP (some Apache/FastCGI configs strip it unless `CGIPassAuth On` is set).
+4. **Verify upload limits on WordPress/PHP** for large media:
+
+```ini
+upload_max_filesize = 64M
+post_max_size = 64M
+memory_limit = 256M
+max_execution_time = 120
+```
+
+Also verify nginx `client_max_body_size 64m;` if applicable.
+
+---
+
+## Environment Variables
+
+```env
+WP_MEDIA_URL=https://media.example.com
+WP_MEDIA_USERNAME=payload-media
+WP_MEDIA_APPLICATION_PASSWORD=xxxx xxxx xxxx xxxx
+```
+
+Never commit credentials to source control and never expose them via `NEXT_PUBLIC_*` variables.
+
+---
+
+## Payload Configuration
 
 ```ts
-import myPlugin from 'my-plugin'
+import { buildConfig } from 'payload'
+import { wordpressMedia } from '@zoro-dev/payload-wordpress-media'
 
-export const config = buildConfig({
+export default buildConfig({
+  collections: [
+    {
+      slug: 'media',
+      upload: true,
+      fields: [{ name: 'alt', type: 'text' }],
+    },
+  ],
   plugins: [
-    // You can pass options to the plugin
-    myPlugin({
-      enabled: true,
+    wordpressMedia({
+      endpoint: process.env.WP_MEDIA_URL!,
+      username: process.env.WP_MEDIA_USERNAME!,
+      applicationPassword: process.env.WP_MEDIA_APPLICATION_PASSWORD!,
+      collection: 'media',
+      upload: {
+        enabled: true,
+        timeout: 30_000,
+        retryAttempts: 2,
+      },
+      delete: {
+        enabled: true,
+        force: true,
+        continueOnError: false,
+      },
+      sync: {
+        enabled: true,
+        importExisting: true,
+        updateExisting: true,
+        perPage: 50,
+      },
+      logging: {
+        enabled: true,
+        level: 'info',
+      },
     }),
   ],
 })
 ```
 
-### Initialization
+### Schema Fields Added
 
-The initialization process goes in the following order:
-
-1. Incoming config is validated
-2. **Plugins execute**
-3. Default options are integrated
-4. Sanitization cleans and validates data
-5. Final config gets initialized
-
-## Building the Plugin
-
-When you build a plugin, you are purely building a feature for your project and then abstracting it outside of the project.
-
-### Template Files
-
-In the Payload [plugin template](https://github.com/payloadcms/payload/tree/3.x/templates/plugin), you will see a common file structure that is used across all plugins:
-
-1. root folder
-2. /src folder
-3. /dev folder
-
-#### Root
-
-In the root folder, you will see various files that relate to the configuration of the plugin. We set up our environment in a similar manner in Payload core and across other projects, so hopefully these will look familiar:
-
-- **README**.md\* - This contains instructions on how to use the template. When you are ready, update this to contain instructions on how to use your Plugin.
-- **package**.json\* - Contains necessary scripts and dependencies. Overwrite the metadata in this file to describe your Plugin.
-- .**eslint**.config.js - Eslint configuration for reporting on problematic patterns.
-- .**gitignore** - List specific untracked files to omit from Git.
-- .**prettierrc**.json - Configuration for Prettier code formatting.
-- **tsconfig**.json - Configures the compiler options for TypeScript
-- .**swcrc** - Configuration for SWC, a fast compiler that transpiles and bundles TypeScript.
-- **vitest**.config.js - Config file for Vitest, defining how tests are run and how modules are resolved
-
-**IMPORTANT\***: You will need to modify these files.
-
-#### Dev
-
-In the dev folder, you’ll find a basic payload project, created with `npx create-payload-app` and the blank template.
-
-**IMPORTANT**: Make a copy of the `.env.example` file and rename it to `.env`. Update the `DATABASE_URL` to match the database you are using and your plugin name. Update `PAYLOAD_SECRET` to a unique string.
-**You will not be able to run `pnpm/yarn dev` until you have created this `.env` file.**
-
-`myPlugin` has already been added to the `payload.config()` file in this project.
+The plugin adds a nested `wordpress` group field to your target Media collection:
 
 ```ts
-plugins: [
-  myPlugin({
-    collections: {
-      posts: true,
-    },
-  }),
-]
-```
-
-Later when you rename the plugin or add additional options, **make sure to update it here**.
-
-You may wish to add collections or expand the test project depending on the purpose of your plugin. Just make sure to keep this dev environment as simplified as possible - users should be able to install your plugin without additional configuration required.
-
-When you’re ready to start development, initiate the project with `pnpm/npm/yarn dev` and pull up [http://localhost:3000](http://localhost:3000) in your browser.
-
-#### Src
-
-Now that we have our environment setup and we have a dev project ready to - it’s time to build the plugin!
-
-**index.ts**
-
-The essence of a Payload plugin is simply to extend the payload config - and that is exactly what we are doing in this file.
-
-```ts
-export const myPlugin =
-  (pluginOptions: MyPluginConfig) =>
-  (config: Config): Config => {
-    // do cool stuff with the config here
-
-    return config
+wordpress: {
+  attachmentId: number // unique, indexed
+  url: string
+  filename: string
+  mimeType: string
+  slug?: string
+  date?: string
+  altText?: string
+  caption?: string
+  description?: string
+  sizes?: {
+    thumbnail?: string
+    medium?: string
+    mediumLarge?: string
+    large?: string
+    full?: string
   }
-```
-
-First, we receive the existing payload config along with any plugin options.
-
-From here, you can extend the config as you wish.
-
-Finally, you return the config and that is it!
-
-##### Spread Syntax
-
-Spread syntax (or the spread operator) is a feature in JavaScript that uses the dot notation **(...)** to spread elements from arrays, strings, or objects into various contexts.
-
-We are going to use spread syntax to allow us to add data to existing arrays without losing the existing data. It is crucial to spread the existing data correctly – else this can cause adverse behavior and conflicts with Payload config and other plugins.
-
-Let’s say you want to build a plugin that adds a new collection:
-
-```ts
-config.collections = [
-  ...(config.collections || []),
-  // Add additional collections here
-]
-```
-
-First we spread the `config.collections` to ensure that we don’t lose the existing collections, then you can add any additional collections just as you would in a regular payload config.
-
-This same logic is applied to other properties like admin, hooks, globals:
-
-```ts
-config.globals = [
-  ...(config.globals || []),
-  // Add additional globals here
-]
-
-config.hooks = {
-  ...(incomingConfig.hooks || {}),
-  // Add additional hooks here
+  syncedAt?: string
 }
 ```
 
-Some properties will be slightly different to extend, for instance the onInit property:
+> When `enabled: false`, the `wordpress` field group is still registered to keep database schemas and migrations consistent, while runtime hooks, endpoints, and WordPress API calls are skipped.
+
+---
+
+## Workflows
+
+### Upload Workflow
+
+1. Payload receives the uploaded file (`req.file`).
+2. Plugin disables local storage (`disableLocalStorage: true`) so files are not written to disk.
+3. File is validated (sanitized filename, MIME type check / optional allowlist).
+4. Raw binary (`Buffer` or `ReadableStream` when `tempFilePath` is used) is sent to `POST /wp-json/wp/v2/media`.
+5. WordPress response metadata (including generated image sizes and `source_url`) is saved to Payload.
+6. Payload `afterRead` ensures `doc.url` and `doc.thumbnailURL` always return the canonical public WordPress URLs.
+
+### Replace Workflow
+
+The standard WordPress REST API (`POST /wp-json/wp/v2/media/{id}`) updates attachment metadata only and does **not** replace the underlying binary file in-place.
+
+To safely avoid data loss and orphaned attachments, replacement performs:
+
+1. Reads existing metadata from the previous attachment (if overrides were not provided).
+2. Uploads the new binary file first (so failures never destroy the existing file).
+3. Applies preserved metadata onto the new attachment.
+4. Deletes the previous WordPress attachment (when `delete.enabled` is `true`). If deleting the previous attachment fails, a warning is logged with the attachment ID and the new attachment is returned.
+
+### Delete Workflow
+
+When a Payload media document is deleted:
+
+- Plugin executes `DELETE /wp-json/wp/v2/media/{id}?force=true` (controlled by `delete.force`).
+- If remote deletion fails:
+  - The error is always logged.
+  - When `delete.continueOnError` is `false` (default), `WordPressDeleteError` is thrown so deletion fails loudly (and rolls back inside DB transactions).
+  - When `delete.continueOnError` is `true`, local deletion proceeds.
+
+### Sync Workflow (Existing WordPress Media)
+
+Run programmatically:
 
 ```ts
-import { onInitExtension } from './onInitExtension' // example file
+import { syncWordPressMedia } from '@zoro-dev/payload-wordpress-media'
 
-config.onInit = async (payload) => {
-  if (incomingConfig.onInit) await incomingConfig.onInit(payload)
-  // Add additional onInit code by defining an onInitExtension function
-  onInitExtension(pluginOptions, payload)
-}
+const result = await syncWordPressMedia({
+  payload,
+  options: {
+    importExisting: true,
+    updateExisting: true,
+    perPage: 50,
+  },
+})
+
+console.log(result) // { imported, updated, skipped, failed, total, errors }
 ```
 
-If you wish to add to the onInit, you must include the **async/await**. We don’t use spread syntax in this case, instead you must await the existing `onInit` before running additional functionality.
+Or trigger via the authenticated admin API endpoint:
 
-In the template, we have stubbed out some addition `onInit` actions that seeds in a document to the `plugin-collection`, you can use this as a base point to add more actions - and if not needed, feel free to delete it.
-
-##### Types.ts
-
-If your plugin has options, you should define and provide types for these options.
-
-```ts
-export type MyPluginConfig = {
-  /**
-   * List of collections to add a custom field
-   */
-  collections?: Partial<Record<CollectionSlug, true>>
-  /**
-   * Disable the plugin
-   */
-  disabled?: boolean
-}
+```http
+POST /api/wordpress-media/sync
 ```
 
-If possible, include JSDoc comments to describe the options and their types. This allows a developer to see details about the options in their editor.
+Or run via Payload's configured bin script:
 
-##### Testing
+```bash
+payload wordpress-media:sync
+```
 
-Having a test suite for your plugin is essential to ensure quality and stability. **Vitest** is a fast, modern testing framework that works seamlessly with Vite and supports TypeScript out of the box.
+Sync uses `wordpress.attachmentId` as its primary key, so running sync multiple times never creates duplicates.
 
-Vitest organizes tests into test suites and cases, similar to other testing frameworks. We recommend creating individual tests based on the expected behavior of your plugin from start to finish.
-
-Writing tests with Vitest is very straightforward, and you can learn more about how it works in the [Vitest documentation.](https://vitest.dev/)
-
-For this template, we stubbed out `int.spec.ts` in the `dev` folder where you can write your tests.
+### Connection Test
 
 ```ts
-describe('Plugin tests', () => {
-  // Create tests to ensure expected behavior from the plugin
-  it('some condition that must be met', () => {
-   // Write your test logic here
-   expect(...)
-  })
+import { testWordPressConnection } from '@zoro-dev/payload-wordpress-media'
+
+const status = await testWordPressConnection({
+  endpoint: process.env.WP_MEDIA_URL!,
+  username: process.env.WP_MEDIA_USERNAME!,
+  applicationPassword: process.env.WP_MEDIA_APPLICATION_PASSWORD!,
 })
 ```
 
-## Best practices
+Returns:
 
-With this tutorial and the plugin template, you should have everything you need to start building your own plugin.
-In addition to the setup, here are other best practices aim we follow:
+```json
+{
+  "success": true,
+  "wordpressVersion": "6.7.2",
+  "username": "payload-media",
+  "canUpload": true,
+  "canDelete": true
+}
+```
 
-- **Providing an enable / disable option:** For a better user experience, provide a way to disable the plugin without uninstalling it. This is especially important if your plugin adds additional webpack aliases, this will allow you to still let the webpack run to prevent errors.
-- **Include tests in your GitHub CI workflow**: If you’ve configured tests for your package, integrate them into your workflow to run the tests each time you commit to the plugin repository. Learn more about [how to configure tests into your GitHub CI workflow.](https://docs.github.com/en/actions/automating-builds-and-tests/building-and-testing-nodejs)
-- **Publish your finished plugin to NPM**: The best way to share and allow others to use your plugin once it is complete is to publish an NPM package. This process is straightforward and well documented, find out more [creating and publishing a NPM package here.](https://docs.npmjs.com/creating-and-publishing-scoped-public-packages/).
-- **Add payload-plugin topic tag**: Apply the tag **payload-plugin **to your GitHub repository. This will boost the visibility of your plugin and ensure it gets listed with [existing payload plugins](https://github.com/topics/payload-plugin).
-- **Use [Semantic Versioning](https://semver.org/) (SemVar)** - With the SemVar system you release version numbers that reflect the nature of changes (major, minor, patch). Ensure all major versions reference their Payload compatibility.
+### Orphan Detection (Read-Only)
 
-# Questions
+```ts
+import { findOrphanedWordPressMedia } from '@zoro-dev/payload-wordpress-media'
 
-Please contact [Payload](mailto:dev@payloadcms.com) with any questions about using this plugin template.
+const report = await findOrphanedWordPressMedia({ payload })
+// { totalWordPress, totalPayload, linkedCount, orphaned: WordPressMediaItem[] }
+```
+
+Never deletes orphaned attachments automatically.
+
+---
+
+## Next.js 16 Configuration
+
+Load media directly from WordPress using `next/image`:
+
+```tsx
+import Image from 'next/image'
+
+<Image
+  src={media.wordpress.url}
+  width={media.width}
+  height={media.height}
+  alt={media.wordpress.altText || media.alt || ''}
+/>
+```
+
+Allow your WordPress hostname in `next.config.ts`:
+
+```ts
+import type { NextConfig } from 'next'
+
+const nextConfig: NextConfig = {
+  images: {
+    remotePatterns: [
+      {
+        protocol: 'https',
+        hostname: 'media.example.com',
+      },
+    ],
+  },
+}
+
+export default nextConfig
+```
+
+---
+
+## Admin UI & Endpoints
+
+The plugin registers a dashboard status widget (`@zoro-dev/payload-wordpress-media/rsc#MediaSettings`) showing status, endpoint URL, authenticated username, upload/delete state, last sync timestamp, **Test Connection**, and **Sync Media** buttons. Application Passwords are never sent to the browser.
+
+Endpoints (require authenticated user by default, customizable via `admin.access`):
+
+- `GET /api/wordpress-media/status`
+- `POST /api/wordpress-media/test-connection`
+- `POST /api/wordpress-media/sync`
+
+To register the component in your Payload app's import map:
+
+```bash
+payload generate:importmap
+```
+
+---
+
+## Troubleshooting
+
+| Issue | Likely Cause & Resolution |
+| --- | --- |
+| **401 Unauthorized** | Invalid username or Application Password, or the web server stripped the `Authorization` header (`CGIPassAuth On` on Apache). |
+| **403 Forbidden** | User lacks `upload_files` / `delete_posts` / `delete_others_posts` capabilities, or a WAF/security plugin is blocking REST writes. |
+| **413 Payload Too Large** | File exceeds `upload_max_filesize`, `post_max_size`, or nginx `client_max_body_size` on the WordPress server. |
+| **429 Too Many Requests** | Rate limiter triggered. The client automatically retries with exponential backoff and respects `Retry-After`. |
+| **500 / 502 / 503 / 504** | WordPress/PHP error or temporary outage. Check WordPress debug logs; transient errors are retried up to `upload.retryAttempts`. |
+| **Timeout** | Increase `upload.timeout` (default `30000` ms) for large video/PDF uploads. |
+| **REST API disabled** | Security plugin disabled `/wp-json/wp/v2`. Allow access for authenticated requests. |
+| **HTTP rejected in production** | HTTPS is enforced when `NODE_ENV=production`. Use HTTPS or explicitly set `security.allowInsecureHttp: true` (not recommended). |
+
+---
+
+## Security Notes
+
+- All WordPress requests execute server-side only.
+- Credentials are never stored in Payload documents, returned by API endpoints, or rendered in client components.
+- The structured logger redacts `Authorization` headers, `Basic` tokens, and configured passwords.
+- Endpoint validation blocks malformed URLs, embedded URL credentials, unsupported schemes, and cloud metadata SSRF targets (`169.254.169.254`, `metadata.google.internal`).
+- Filenames are sanitized to prevent directory traversal and `Content-Disposition` header injection.
+
+---
+
+## Development & Scripts
+
+```bash
+npm run typecheck   # Strict TypeScript check
+npm run lint        # ESLint
+npm test            # Vitest unit & plugin tests
+npm run build       # Build dist/ (declarations + SWC JS)
+```
+
+---
+
+## License
+
+MIT

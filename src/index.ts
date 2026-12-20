@@ -1,113 +1,108 @@
-import type { CollectionSlug, Config } from 'payload'
+export { createWordPressMediaField, hasWordPressField } from './collections/media.js'
 
-import { customEndpointHandler } from './endpoints/customEndpointHandler.js'
+export {
+  ADAPTER_NAME,
+  API_ROUTES,
+  DEFAULT_COLLECTION_SLUG,
+  DEFAULT_FIELD_NAME,
+  DEFAULT_RETRY_ATTEMPTS,
+  DEFAULT_SYNC_PER_PAGE,
+  DEFAULT_UPLOAD_TIMEOUT_MS,
+  RETRYABLE_STATUS_CODES,
+} from './constants.js'
 
-export type PayloadWpMediaConfig = {
-  /**
-   * List of collections to add a custom field
-   */
-  collections?: Partial<Record<CollectionSlug, true>>
-  disabled?: boolean
-}
+export { wordpressMedia } from './plugin.js'
 
-export const payloadWpMedia =
-  (pluginOptions: PayloadWpMediaConfig) =>
-  (config: Config): Config => {
-    if (!config.collections) {
-      config.collections = []
-    }
+export { getRuntime } from './runtime.js'
 
-    config.collections.push({
-      slug: 'plugin-collection',
-      fields: [
-        {
-          name: 'id',
-          type: 'text',
-        },
-      ],
-    })
+export {
+  type MediaStorageAdapter,
+  WordPressStorageAdapter,
+  type WordPressStorageAdapterOptions,
+} from './storage/adapter.js'
+export { deleteFromWordPress, type DeleteFromWordPressOptions } from './storage/delete.js'
+export { replaceInWordPress, type ReplaceInWordPressOptions } from './storage/replace.js'
+export { uploadToWordPress, type UploadToWordPressOptions } from './storage/upload.js'
+export { getThumbnailURL, getURL, type MediaWithWordPress } from './storage/url.js'
 
-    if (pluginOptions.collections) {
-      for (const collectionSlug in pluginOptions.collections) {
-        const collection = config.collections.find(
-          (collection) => collection.slug === collectionSlug,
-        )
+export { exportMediaToWordPress, type ExportMediaToWordPressArgs } from './sync/export.js'
+export {
+  type SyncWithClientArgs,
+  syncWordPressMedia,
+  syncWordPressMediaWithClient,
+} from './sync/import.js'
+export {
+  findOrphanedWordPressMedia,
+  type FindOrphanedWordPressMediaArgs,
+} from './sync/reconcile.js'
 
-        if (collection) {
-          collection.fields.push({
-            name: 'addedByPlugin',
-            type: 'text',
-            admin: {
-              position: 'sidebar',
-            },
-          })
-        }
-      }
-    }
+export type {
+  AdminUIOptions,
+  DeleteOptions,
+  LoggingOptions,
+  LogLevel,
+  OrphanedWordPressMediaReport,
+  ResolvedWordPressMediaOptions,
+  SecurityOptions,
+  StorageDeleteResult,
+  StorageFileInput,
+  StorageReplaceInput,
+  StorageUploadResult,
+  SyncOptions,
+  SyncWordPressMediaArgs,
+  SyncWordPressMediaResult,
+  UploadOptions,
+  WordPressConnectionTestResult,
+  WordPressFieldData,
+  WordPressMediaPluginOptions,
+  WordPressMediaStatus,
+  WordPressStoredSizes,
+} from './types.js'
+export { createLogger, type PluginLogger, redactSecrets } from './utils/logger.js'
+export { isValidMimeType, matchesMimeAllowList, normalizeMimeType } from './utils/mime.js'
 
-    /**
-     * If the plugin is disabled, we still want to keep added collections/fields so the database schema is consistent which is important for migrations.
-     * If your plugin heavily modifies the database schema, you may want to remove this property.
-     */
-    if (pluginOptions.disabled) {
-      return config
-    }
+export {
+  sanitizeFilename,
+  validateAndResolveOptions,
+  validateEndpointURL,
+  validateMimeType,
+} from './utils/validation.js'
+export { createBasicAuthHeader, type WordPressAuthCredentials } from './wordpress/auth.js'
+export {
+  testWordPressConnection,
+  WordPressClient,
+  type WordPressClientOptions,
+} from './wordpress/client.js'
+export {
+  WordPressAuthenticationError,
+  WordPressConnectionError,
+  WordPressDeleteError,
+  type WordPressErrorDetails,
+  WordPressMediaError,
+  type WordPressOperation,
+  WordPressSyncError,
+  WordPressUploadError,
+} from './wordpress/errors.js'
 
-    if (!config.endpoints) {
-      config.endpoints = []
-    }
-
-    if (!config.admin) {
-      config.admin = {}
-    }
-
-    if (!config.admin.components) {
-      config.admin.components = {}
-    }
-
-    if (!config.admin.components.beforeDashboard) {
-      config.admin.components.beforeDashboard = []
-    }
-
-    config.admin.components.beforeDashboard.push(
-      `payload-wp-media/client#BeforeDashboardClient`,
-    )
-    config.admin.components.beforeDashboard.push(
-      `payload-wp-media/rsc#BeforeDashboardServer`,
-    )
-
-    config.endpoints.push({
-      handler: customEndpointHandler,
-      method: 'get',
-      path: '/my-plugin-endpoint',
-    })
-
-    const incomingOnInit = config.onInit
-
-    config.onInit = async (payload) => {
-      // Ensure we are executing any existing onInit functions before running our own.
-      if (incomingOnInit) {
-        await incomingOnInit(payload)
-      }
-
-      const { totalDocs } = await payload.count({
-        collection: 'plugin-collection',
-        where: {
-          id: {
-            equals: 'seeded-by-plugin',
-          },
-        },
-      })
-
-      if (totalDocs === 0) {
-        await payload.create({
-          collection: 'plugin-collection',
-          data: {
-            id: 'seeded-by-plugin',
-          },
-        })
-      }
-    }
-
-    return config
-  }
+export {
+  extractFilenameFromMediaItem,
+  extractRenderedText,
+  mapWordPressMediaToFieldData,
+  mapWordPressMediaToPayloadDocument,
+  mapWordPressSizes,
+} from './wordpress/media.js'
+export type {
+  WordPressApiIndex,
+  WordPressDeleteResponse,
+  WordPressErrorPayload,
+  WordPressListMediaOptions,
+  WordPressListMediaResult,
+  WordPressMediaDetails,
+  WordPressMediaItem,
+  WordPressMediaSize,
+  WordPressMediaSizes,
+  WordPressRenderedField,
+  WordPressUpdateMediaInput,
+  WordPressUploadMediaInput,
+  WordPressUserMe,
+} from './wordpress/types.js'

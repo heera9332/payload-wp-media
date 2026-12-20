@@ -19,17 +19,20 @@
       "@payload-config": [
         "./payload.config.ts"
       ],
-      "payload-wp-media": [
+      "@zoro-dev/payload-wordpress-media": [
         "../src/index.ts"
       ],
-      "payload-wp-media/client": [
+      "@zoro-dev/payload-wordpress-media/client": [
         "../src/exports/client.ts"
       ],
-      "payload-wp-media/rsc": [
+      "@zoro-dev/payload-wordpress-media/rsc": [
         "../src/exports/rsc.ts"
+      ],
+      "@zoro-dev/payload-wordpress-media/types": [
+        "../src/exports/types.ts"
       ]
     },
     "noEmit": true,
-    "emitDeclarationOnly": false,
+    "emitDeclarationOnly": false
   }
 }

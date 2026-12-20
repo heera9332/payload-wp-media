@@ -1,9 +1,9 @@
 import { mongooseAdapter } from '@payloadcms/db-mongodb'
 import { lexicalEditor } from '@payloadcms/richtext-lexical'
+import { wordpressMedia } from '@zoro-dev/payload-wordpress-media'
 import { MongoMemoryReplSet } from 'mongodb-memory-server'
 import path from 'path'
 import { buildConfig } from 'payload'
-import { payloadWpMedia } from 'payload-wp-media'
 import sharp from 'sharp'
 import { fileURLToPath } from 'url'
 
@@ -42,7 +42,12 @@ const buildConfigWithMemoryDB = async () => {
       },
       {
         slug: 'media',
-        fields: [],
+        fields: [
+          {
+            name: 'alt',
+            type: 'text',
+          },
+        ],
         upload: {
           staticDir: path.resolve(dirname, 'media'),
         },
@@ -58,10 +63,20 @@ const buildConfigWithMemoryDB = async () => {
       await seed(payload)
     },
     plugins: [
-      payloadWpMedia({
-        collections: {
-          posts: true,
+      wordpressMedia({
+        applicationPassword: process.env.WP_MEDIA_APPLICATION_PASSWORD,
+        collection: 'media',
+        enabled: Boolean(
+          process.env.WP_MEDIA_URL &&
+            process.env.WP_MEDIA_USERNAME &&
+            process.env.WP_MEDIA_APPLICATION_PASSWORD,
+        ),
+        endpoint: process.env.WP_MEDIA_URL || 'https://media.example.com',
+        logging: {
+          enabled: true,
+          level: process.env.NODE_ENV === 'production' ? 'info' : 'debug',
         },
+        username: process.env.WP_MEDIA_USERNAME,
       }),
     ],
     secret: process.env.PAYLOAD_SECRET || 'test-secret_key',
