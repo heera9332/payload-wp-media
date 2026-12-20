@@ -23,7 +23,13 @@ export {
 export { deleteFromWordPress, type DeleteFromWordPressOptions } from './storage/delete.js'
 export { replaceInWordPress, type ReplaceInWordPressOptions } from './storage/replace.js'
 export { uploadToWordPress, type UploadToWordPressOptions } from './storage/upload.js'
-export { getThumbnailURL, getURL, type MediaWithWordPress } from './storage/url.js'
+export {
+  buildProxyURL,
+  type BuildProxyURLArgs,
+  getThumbnailURL,
+  getURL,
+  type MediaWithWordPress,
+} from './storage/url.js'
 
 export { exportMediaToWordPress, type ExportMediaToWordPressArgs } from './sync/export.js'
 export {

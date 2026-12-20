@@ -383,4 +383,142 @@ describe('wordpressMedia Payload 3.x Plugin', () => {
     expect(fetchSpy).not.toHaveBeenCalled()
     expect(req.file).toBeUndefined()
   })
+
+  it('proxy: true rewrites url, thumbnailURL, wordpress.url, and wordpress.sizes in afterRead', async () => {
+    const plugin = wordpressMedia({
+      applicationPassword: 'secret pass 1234',
+      endpoint: 'https://hidden-wp.internal.example',
+      logging: { enabled: false },
+      proxy: true,
+      username: 'media-admin',
+    })
+
+    const result = plugin(createBaseConfig())
+    const media = result.collections?.find((c) => c.slug === 'media')
+    const afterRead = media?.hooks?.afterRead?.[0]
+
+    const doc = {
+      id: '1',
+      filename: 'ngo-banner.jpg',
+      url: 'https://hidden-wp.internal.example/wp-content/uploads/2026/10/ngo-banner.jpg',
+      wordpress: {
+        attachmentId: 1842,
+        filename: 'ngo-banner.jpg',
+        sizes: {
+          medium:
+            'https://hidden-wp.internal.example/wp-content/uploads/2026/10/ngo-banner-300x169.jpg',
+          thumbnail:
+            'https://hidden-wp.internal.example/wp-content/uploads/2026/10/ngo-banner-150x150.jpg',
+        },
+        url: 'https://hidden-wp.internal.example/wp-content/uploads/2026/10/ngo-banner.jpg',
+      },
+    }
+
+    const publicDoc = (await afterRead!({
+      collection: media!,
+      context: {},
+      doc,
+      req: { payload: { config: { routes: { api: '/api' }, serverURL: '' } } } as PayloadRequest,
+    })) as { thumbnailURL?: string } & typeof doc
+
+    expect(publicDoc.url).toBe('/api/media/file/ngo-banner.jpg')
+    expect(publicDoc.thumbnailURL).toBe('/api/media/file/ngo-banner.jpg?size=thumbnail')
+    expect(publicDoc.wordpress.url).toBe('/api/media/file/ngo-banner.jpg')
+    expect(publicDoc.wordpress.sizes?.thumbnail).toBe('/api/media/file/ngo-banner.jpg?size=thumbnail')
+    expect(publicDoc.wordpress.sizes?.medium).toBe('/api/media/file/ngo-banner.jpg?size=medium')
+    expect(JSON.stringify(publicDoc)).not.toContain('hidden-wp.internal.example')
+  })
+
+  it('proxy: true preserves raw WordPress URLs for internal context reads', async () => {
+    const plugin = wordpressMedia({
+      applicationPassword: 'secret pass 1234',
+      endpoint: 'https://hidden-wp.internal.example',
+      logging: { enabled: false },
+      proxy: true,
+      username: 'media-admin',
+    })
+
+    const result = plugin(createBaseConfig())
+    const media = result.collections?.find((c) => c.slug === 'media')
+    const afterRead = media?.hooks?.afterRead?.[0]
+
+    const wpUrl = 'https://hidden-wp.internal.example/wp-content/uploads/2026/10/ngo-banner.jpg'
+    const doc = {
+      id: '1',
+      filename: 'ngo-banner.jpg',
+      wordpress: { attachmentId: 1842, url: wpUrl },
+    }
+
+    const internalDoc = (await afterRead!({
+      collection: media!,
+      context: { skipWordPressMedia: true },
+      doc,
+      req: {} as PayloadRequest,
+    })) as typeof doc
+
+    expect(internalDoc.wordpress.url).toBe(wpUrl)
+  })
+
+  it('proxy: true streams file and ?size= variant from DB lookup when checkFileAccess omits doc', async () => {
+    const wpThumb =
+      'https://hidden-wp.internal.example/wp-content/uploads/2026/10/ngo-banner-150x150.jpg'
+    const thumbBytes = Buffer.from('fake-thumb-bytes')
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(thumbBytes, {
+        headers: {
+          'content-length': String(thumbBytes.byteLength),
+          'content-type': 'image/jpeg',
+        },
+        status: 200,
+      }),
+    )
+
+    const plugin = wordpressMedia({
+      applicationPassword: 'secret pass 1234',
+      endpoint: 'https://hidden-wp.internal.example',
+      logging: { enabled: false },
+      proxy: true,
+      username: 'media-admin',
+    })
+
+    const result = plugin(createBaseConfig())
+    const media = result.collections?.find((c) => c.slug === 'media')
+    const upload = media?.upload as {
+      handlers: Array<
+        (req: PayloadRequest, args: Record<string, unknown>) => Promise<Response | undefined>
+      >
+    }
+
+    const findOne = vi.fn(() =>
+      Promise.resolve({
+        id: '1',
+        filename: 'ngo-banner.jpg',
+        wordpress: {
+          sizes: { thumbnail: wpThumb },
+          url: 'https://hidden-wp.internal.example/wp-content/uploads/2026/10/ngo-banner.jpg',
+        },
+      }),
+    )
+
+    const req = {
+      headers: new Headers(),
+      payload: { db: { findOne } },
+      searchParams: new URLSearchParams('size=thumbnail'),
+    } as unknown as PayloadRequest
+
+    const response = await upload.handlers[0](req, {
+      doc: undefined,
+      params: { collection: 'media', filename: 'ngo-banner.jpg' },
+    })
+
+    expect(findOne).toHaveBeenCalledTimes(1)
+    expect(fetchSpy).toHaveBeenCalledWith(
+      wpThumb,
+      expect.objectContaining({ method: 'GET', redirect: 'manual' }),
+    )
+    expect(response?.status).toBe(200)
+    expect(response?.headers.get('content-type')).toBe('image/jpeg')
+    expect(response?.headers.get('location')).toBeNull()
+    expect(Buffer.from(await response!.arrayBuffer())).toEqual(thumbBytes)
+  })
 })

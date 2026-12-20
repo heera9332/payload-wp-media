@@ -76,6 +76,7 @@ const buildConfigWithMemoryDB = async () => {
           enabled: true,
           level: process.env.NODE_ENV === 'production' ? 'info' : 'debug',
         },
+        proxy: process.env.WP_MEDIA_PROXY === 'true',
         username: process.env.WP_MEDIA_USERNAME,
       }),
     ],

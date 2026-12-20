@@ -17,6 +17,7 @@ import { fileURLToPath } from 'url'
 import type {
   WordPressFieldData,
   WordPressMediaPluginOptions,
+  WordPressStoredSizes,
 } from './types.js'
 import type { WordPressUpdateMediaInput } from './wordpress/types.js'
 
@@ -25,7 +26,7 @@ import { ADAPTER_NAME, DEFAULT_FIELD_NAME, SKIP_WP_CONTEXT_KEY } from './constan
 import { createWordPressMediaEndpoints } from './endpoints/handlers.js'
 import { registerRuntime } from './runtime.js'
 import { WordPressStorageAdapter } from './storage/adapter.js'
-import { getThumbnailURL } from './storage/url.js'
+import { buildProxyURL, getThumbnailURL } from './storage/url.js'
 import { syncWordPressMedia } from './sync/import.js'
 import { createLogger } from './utils/logger.js'
 import { normalizeMimeType } from './utils/mime.js'
@@ -132,6 +133,42 @@ function getUploadEditsFromRequest(
     return null
   }
   return raw as ParsedUploadEditsQuery
+}
+
+const VALID_SIZE_KEYS: ReadonlySet<keyof WordPressStoredSizes> = new Set([
+  'full',
+  'large',
+  'medium',
+  'mediumLarge',
+  'thumbnail',
+])
+
+function isValidSizeKey(value: string): value is keyof WordPressStoredSizes {
+  return VALID_SIZE_KEYS.has(value as keyof WordPressStoredSizes)
+}
+
+function rewriteWordPressUrlsToProxy(
+  wp: Partial<WordPressFieldData>,
+  args: { apiRoute?: string; collection: string; filename: string; serverURL?: string },
+): Partial<WordPressFieldData> {
+  const proxyBase = buildProxyURL(args)
+  let sizes: undefined | WordPressStoredSizes
+  if (wp.sizes && typeof wp.sizes === 'object') {
+    const mapped: WordPressStoredSizes = {}
+    for (const [key, value] of Object.entries(wp.sizes)) {
+      if (isValidSizeKey(key) && typeof value === 'string' && value.trim()) {
+        mapped[key] = buildProxyURL({ ...args, size: key })
+      }
+    }
+    if (Object.keys(mapped).length > 0) {
+      sizes = mapped
+    }
+  }
+  return {
+    ...wp,
+    ...(sizes ? { sizes } : {}),
+    url: proxyBase,
+  }
 }
 
 function hasSameOrigin(urlA: string, urlB: string): boolean {
@@ -250,6 +287,7 @@ export const wordpressMedia =
             id: updateArgs.id,
             // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
             collection: options.collection as CollectionSlug,
+            context: { [SKIP_WP_CONTEXT_KEY]: true },
             depth: 0,
             overrideAccess: Boolean(updateArgs.overrideAccess),
             req,
@@ -435,6 +473,22 @@ export const wordpressMedia =
           }
         }
 
+        // When proxy mode is enabled, afterRead rewrites wordpress.url and wordpress.sizes.* to
+        // proxy URLs. On metadata-only updates, always preserve the canonical upstream URLs.
+        if (options.proxy && operation === 'update' && !file) {
+          const origWp = (originalDoc as Record<string, unknown> | undefined)?.[
+            DEFAULT_FIELD_NAME
+          ] as Partial<WordPressFieldData> | undefined
+          if (origWp?.url) {
+            record[DEFAULT_FIELD_NAME] = {
+              ...(origWp),
+              ...(record[DEFAULT_FIELD_NAME] as Record<string, unknown> | undefined),
+              ...(origWp.sizes ? { sizes: origWp.sizes } : {}),
+              url: origWp.url,
+            }
+          }
+        }
+
         const currentWp = record[DEFAULT_FIELD_NAME] as Partial<WordPressFieldData> | undefined
         if (typeof currentWp?.url === 'string' && currentWp.url.trim()) {
           record.url = currentWp.url
@@ -443,21 +497,50 @@ export const wordpressMedia =
         return record
       }
 
-      const afterReadHook: CollectionAfterReadHook = ({ doc }) => {
+      const afterReadHook: CollectionAfterReadHook = ({ context, doc, req }) => {
         if (!doc || typeof doc !== 'object') {
           return doc
         }
         const record = doc as Record<string, unknown>
         const wp = record[DEFAULT_FIELD_NAME] as Partial<WordPressFieldData> | undefined
 
+        if (!wp || typeof wp.url !== 'string' || !wp.url.trim()) {
+          return record
+        }
+
+        // Preserve raw WordPress URLs for internal plugin reads (sync, crop prefetch, etc.)
+        if (context?.[SKIP_WP_CONTEXT_KEY]) {
+          return record
+        }
+
+        if (options.proxy) {
+          const filename =
+            (typeof record.filename === 'string' && record.filename.trim()
+              ? record.filename
+              : undefined) || wp.filename
+          if (filename) {
+            const proxyOpts = {
+              apiRoute: req?.payload?.config?.routes?.api || '/api',
+              collection: options.collection,
+              filename,
+              serverURL: req?.payload?.config?.serverURL,
+            }
+            record.url = buildProxyURL(proxyOpts)
+            const thumb = getThumbnailURL(record, { ...proxyOpts, proxy: true })
+            if (thumb) {
+              record.thumbnailURL = thumb
+            }
+            record[DEFAULT_FIELD_NAME] = rewriteWordPressUrlsToProxy(wp, proxyOpts)
+            return record
+          }
+        }
+
         // Always restore the canonical external WordPress URL so Payload's
         // generateFilePathOrURL() cannot overwrite it when config.serverURL is empty.
-        if (typeof wp?.url === 'string' && wp.url.trim()) {
-          record.url = wp.url
-          const thumb = getThumbnailURL(record)
-          if (thumb) {
-            record.thumbnailURL = thumb
-          }
+        record.url = wp.url
+        const thumb = getThumbnailURL(record)
+        if (thumb) {
+          record.thumbnailURL = thumb
         }
 
         return record
@@ -485,53 +568,121 @@ export const wordpressMedia =
         typeof collection.upload === 'object' ? { ...collection.upload } : {}
 
       const existingHandlers = baseUpload.handlers ?? []
-      const wpFileHandler: NonNullable<UploadConfig['handlers']>[number] = (_req, args) => {
-        const docRecord = args.doc as unknown as Record<string, unknown>
-        const wp = docRecord?.[DEFAULT_FIELD_NAME] as Partial<WordPressFieldData> | undefined
-        const targetUrl = typeof wp?.url === 'string' ? wp.url : undefined
+      const wpFileHandler: NonNullable<UploadConfig['handlers']>[number] = async (req, args) => {
+        let docRecord = args.doc as unknown as Record<string, unknown> | undefined
+        let wp = docRecord?.[DEFAULT_FIELD_NAME] as Partial<WordPressFieldData> | undefined
+
+        // Payload's checkFileAccess() returns undefined when access.read evaluates to boolean true,
+        // so look up the raw document directly from the database by filename when needed.
+        if ((!wp || typeof wp.url !== 'string' || !wp.url.trim()) && req.payload?.db?.findOne) {
+          const found = await req.payload.db.findOne({
+            // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
+            collection: args.params.collection as CollectionSlug,
+            req,
+            where: {
+              filename: {
+                equals: args.params.filename,
+              },
+            },
+          })
+          if (found && typeof found === 'object') {
+            docRecord = found as unknown as Record<string, unknown>
+            wp = docRecord[DEFAULT_FIELD_NAME] as Partial<WordPressFieldData> | undefined
+          }
+        }
+
+        const requestedSize = req.searchParams?.get('size')
+        const sizeUrl =
+          requestedSize && isValidSizeKey(requestedSize) ? wp?.sizes?.[requestedSize] : undefined
+        const targetUrl =
+          typeof sizeUrl === 'string' && sizeUrl.trim()
+            ? sizeUrl
+            : typeof wp?.url === 'string'
+              ? wp.url
+              : undefined
 
         if (!targetUrl || !isSafeHttpUrl(targetUrl)) {
-          return undefined
+          return new Response('Media file not found.', { status: 404 })
         }
 
         if (!options.proxy) {
           return Response.redirect(targetUrl, 302)
         }
 
-        return (async () => {
-          const upstream = await fetch(targetUrl)
+        // SSRF safeguard: allow private/localhost origins only when matching the configured WP endpoint
+        if (!hasSameOrigin(targetUrl, options.endpoint)) {
+          try {
+            validateEndpointURL(targetUrl, {
+              allowInsecureHttp: options.security.allowInsecureHttp,
+              disallowPrivateIPs: true,
+            })
+          } catch {
+            return new Response('Media file unavailable.', { status: 403 })
+          }
+        }
+
+        const upstreamHeaders = new Headers()
+        const rangeHeader = req.headers?.get('range')
+        if (rangeHeader) {
+          upstreamHeaders.set('Range', rangeHeader)
+        }
+
+        const controller = new AbortController()
+        const timer = setTimeout(() => {
+          controller.abort(
+            new DOMException(`Request timed out after ${options.upload.timeout}ms`, 'TimeoutError'),
+          )
+        }, options.upload.timeout)
+
+        try {
+          const upstream = await fetch(targetUrl, {
+            headers: upstreamHeaders,
+            method: 'GET',
+            redirect: 'manual',
+            signal: controller.signal,
+          })
+
           if (!upstream.ok || !upstream.body) {
-            return new Response('Media file unavailable from WordPress.', {
-              status: upstream.status || 502,
+            return new Response('Media file unavailable.', {
+              status: upstream.status >= 400 && upstream.status < 600 ? upstream.status : 502,
             })
           }
 
           const responseHeaders = new Headers()
-          const contentType = upstream.headers.get('content-type')
-          const contentLength = upstream.headers.get('content-length')
-          const cacheControl = upstream.headers.get('cache-control')
-          if (contentType) {
-            responseHeaders.set('Content-Type', contentType)
+          for (const headerName of [
+            'accept-ranges',
+            'cache-control',
+            'content-length',
+            'content-range',
+            'content-type',
+            'etag',
+          ]) {
+            const headerVal = upstream.headers.get(headerName)
+            if (headerVal) {
+              responseHeaders.set(headerName, headerVal)
+            }
           }
-          if (contentLength) {
-            responseHeaders.set('Content-Length', contentLength)
+          if (!responseHeaders.has('cache-control')) {
+            responseHeaders.set('cache-control', 'public, max-age=31536000, immutable')
           }
-          responseHeaders.set(
-            'Cache-Control',
-            cacheControl || 'public, max-age=31536000, immutable',
-          )
 
           return new Response(upstream.body, {
             headers: responseHeaders,
-            status: 200,
+            status: upstream.status,
           })
-        })()
+        } catch {
+          return new Response('Media file unavailable.', { status: 502 })
+        } finally {
+          clearTimeout(timer)
+        }
       }
 
       const uploadConfig: UploadConfig = {
         ...baseUpload,
         adapter: ADAPTER_NAME,
-        adminThumbnail: baseUpload.adminThumbnail ?? (({ doc }) => getThumbnailURL(doc)),
+        adminThumbnail:
+          baseUpload.adminThumbnail ??
+          (({ doc }) => getThumbnailURL(doc, { collection: options.collection, proxy: options.proxy })),
         disableLocalStorage: options.upload.enabled ? true : baseUpload.disableLocalStorage,
         filesRequiredOnCreate:
           baseUpload.filesRequiredOnCreate ?? (options.sync.enabled ? false : true),

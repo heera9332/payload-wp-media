@@ -68,9 +68,33 @@ Also verify nginx `client_max_body_size 64m;` if applicable.
 WP_MEDIA_URL=https://media.example.com
 WP_MEDIA_USERNAME=payload-media
 WP_MEDIA_APPLICATION_PASSWORD=xxxx xxxx xxxx xxxx
+WP_MEDIA_PROXY=false
 ```
 
 Never commit credentials to source control and never expose them via `NEXT_PUBLIC_*` variables.
+
+---
+
+## Proxy Mode (Hide WordPress URL)
+
+If you do **not** want to expose your WordPress domain/URLs to the frontend or API consumers, enable `proxy: true`:
+
+```ts
+wordpressMedia({
+  endpoint: process.env.WP_MEDIA_URL!,
+  username: process.env.WP_MEDIA_USERNAME!,
+  applicationPassword: process.env.WP_MEDIA_APPLICATION_PASSWORD!,
+  proxy: true,
+})
+```
+
+When `proxy: true` is enabled:
+
+- `doc.url` and `doc.wordpress.url` are rewritten in API responses to `/api/<collection>/file/<filename>`.
+- `doc.thumbnailURL` and `doc.wordpress.sizes.*` are rewritten to `/api/<collection>/file/<filename>?size=<size>`.
+- `GET /api/<collection>/file/<filename>` (and `?size=thumbnail|medium|mediumLarge|large|full`) streams the file directly from WordPress server-side with `Range`, `Content-Type`, `Content-Length`, `ETag`, and `Cache-Control` forwarding.
+- The upstream WordPress URL is never persisted as a rewritten value on metadata-only saves, never leaked in error responses, and never sent in redirect `Location` headers.
+- Note: if using `proxy: true`, you do not need to add your WordPress hostname to `next.config.ts` `images.remotePatterns`.
 
 ---
 

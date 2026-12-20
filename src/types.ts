@@ -149,8 +149,9 @@ export interface WordPressMediaPluginOptions {
    */
   logging?: LoggingOptions
   /**
-   * When true, `/api/<collection>/file/<filename>` proxies the file through Payload instead of
-   * redirecting directly to the WordPress URL.
+   * When true, `/api/<collection>/file/<filename>` proxies the file through Payload and
+   * `afterRead` / `adminThumbnail` rewrite `url`, `thumbnailURL`, `wordpress.url`, and
+   * `wordpress.sizes.*` to Payload proxy URLs so the upstream WordPress URL is never exposed.
    * @default false
    */
   proxy?: boolean
