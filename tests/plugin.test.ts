@@ -74,7 +74,7 @@ describe('wordpressMedia Payload 3.x Plugin', () => {
     )
     expect(result.bin?.some((b) => b.key === 'wordpress-media:sync')).toBe(true)
     expect(result.admin?.components?.beforeDashboard).toContain(
-      '@zoro-dev/payload-wordpress-media/rsc#MediaSettings',
+      '@zoro-dev/payload-wp-media/rsc#MediaSettings',
     )
   })
 
