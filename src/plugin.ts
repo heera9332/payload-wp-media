@@ -770,7 +770,7 @@ export const wordpressMedia =
             ...config.admin?.components,
             beforeDashboard: [
               ...(config.admin?.components?.beforeDashboard ?? []),
-              '@zoro-dev/payload-wp-media/rsc#MediaSettings',
+              '@heera9332/payload-wp-media/rsc#MediaSettings',
             ],
           },
         }

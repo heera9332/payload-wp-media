@@ -1,5 +1,5 @@
 {
-  "name": "@zoro-dev/payload-wp-media",
+  "name": "@heera9332/payload-wp-media",
   "version": "1.0.0",
   "description": "Payload CMS 3.x plugin that uses the WordPress Media Library (via the WordPress REST API) as an external media storage provider.",
   "license": "MIT",

@@ -1,4 +1,4 @@
-# @zoro-dev/payload-wp-media
+# @heera9332/payload-wp-media
 
 Production-ready **Payload CMS 3.x** plugin that uses the **WordPress Media Library** (via the standard WordPress REST API) as an external media storage provider.
 
@@ -32,7 +32,7 @@ No companion WordPress plugin is required.
 ## Installation
 
 ```bash
-npm install @zoro-dev/payload-wp-media
+npm install @heera9332/payload-wp-media
 ```
 
 Peer dependency: `payload` `^3.90.0` (Node.js `>=20.18.1`).
@@ -102,7 +102,7 @@ When `proxy: true` is enabled:
 
 ```ts
 import { buildConfig } from 'payload'
-import { wordpressMedia } from '@zoro-dev/payload-wp-media'
+import { wordpressMedia } from '@heera9332/payload-wp-media'
 
 export default buildConfig({
   collections: [
@@ -210,7 +210,7 @@ When a Payload media document is deleted:
 Run programmatically:
 
 ```ts
-import { syncWordPressMedia } from '@zoro-dev/payload-wp-media'
+import { syncWordPressMedia } from '@heera9332/payload-wp-media'
 
 const result = await syncWordPressMedia({
   payload,
@@ -241,7 +241,7 @@ Sync uses `wordpress.attachmentId` as its primary key, so running sync multiple 
 ### Connection Test
 
 ```ts
-import { testWordPressConnection } from '@zoro-dev/payload-wp-media'
+import { testWordPressConnection } from '@heera9332/payload-wp-media'
 
 const status = await testWordPressConnection({
   endpoint: process.env.WP_MEDIA_URL!,
@@ -265,7 +265,7 @@ Returns:
 ### Orphan Detection (Read-Only)
 
 ```ts
-import { findOrphanedWordPressMedia } from '@zoro-dev/payload-wp-media'
+import { findOrphanedWordPressMedia } from '@heera9332/payload-wp-media'
 
 const report = await findOrphanedWordPressMedia({ payload })
 // { totalWordPress, totalPayload, linkedCount, orphaned: WordPressMediaItem[] }
@@ -313,7 +313,7 @@ export default nextConfig
 
 ## Admin UI & Endpoints
 
-The plugin registers a dashboard status widget (`@zoro-dev/payload-wp-media/rsc#MediaSettings`) showing status, endpoint URL, authenticated username, upload/delete state, last sync timestamp, **Test Connection**, and **Sync Media** buttons. Application Passwords are never sent to the browser.
+The plugin registers a dashboard status widget (`@heera9332/payload-wp-media/rsc#MediaSettings`) showing status, endpoint URL, authenticated username, upload/delete state, last sync timestamp, **Test Connection**, and **Sync Media** buttons. Application Passwords are never sent to the browser.
 
 Endpoints (require authenticated user by default, customizable via `admin.access`):
 

@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to `@zoro-dev/payload-wp-media` will be documented in this file.
+All notable changes to `@heera9332/payload-wp-media` will be documented in this file.
 
 ## [1.0.0] - 2026-12-20
 
