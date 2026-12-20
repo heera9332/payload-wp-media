@@ -255,4 +255,132 @@ describe('wordpressMedia Payload 3.x Plugin', () => {
     })
     expect(getRuntime(fakePayload)).toBeDefined()
   })
+
+  it('adds configured WordPress endpoint origin to upload.skipSafeFetch without using wildcard true', () => {
+    const plugin = wordpressMedia({
+      applicationPassword: 'secret pass 1234',
+      endpoint: 'http://localhost:8080',
+      logging: { enabled: false },
+      security: { allowInsecureHttp: true },
+      username: 'media-admin',
+    })
+
+    const result = plugin(createBaseConfig())
+    const media = result.collections?.find((c) => c.slug === 'media')
+    const upload = media?.upload as Record<string, unknown>
+    expect(upload.skipSafeFetch).toEqual([
+      {
+        hostname: 'localhost',
+        port: '8080',
+        protocol: 'http',
+      },
+    ])
+  })
+
+  it('beforeOperation prefetches original image from wordpress.url when cropping', async () => {
+    const imageBytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x01, 0x02])
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(imageBytes, {
+        headers: { 'content-type': 'image/jpeg' },
+        status: 200,
+      }),
+    )
+
+    const plugin = wordpressMedia({
+      applicationPassword: 'secret pass 1234',
+      endpoint: 'http://localhost:8080',
+      logging: { enabled: false },
+      security: { allowInsecureHttp: true },
+      username: 'media-admin',
+    })
+
+    const result = plugin(createBaseConfig())
+    const media = result.collections?.find((c) => c.slug === 'media')
+    const beforeOperation = media?.hooks?.beforeOperation?.[0]
+    expect(beforeOperation).toBeDefined()
+
+    const findByID = vi.fn(() =>
+      Promise.resolve({
+        id: 'media-1',
+        filename: 'photo.jpg',
+        focalX: 50,
+        focalY: 50,
+        url: '/api/media/file/photo.jpg',
+        wordpress: {
+          filename: 'photo.jpg',
+          mimeType: 'image/jpeg',
+          url: 'http://localhost:8080/wp-content/uploads/2026/10/photo.jpg',
+        },
+      }),
+    )
+
+    const req = {
+      payload: { findByID },
+      query: {
+        uploadEdits: {
+          crop: { height: 50, unit: '%', width: 50, x: 10, y: 10 },
+          focalPoint: { x: 50, y: 50 },
+        },
+      },
+      user: { id: 'u1' },
+    } as unknown as PayloadRequest
+
+    await beforeOperation!({
+      args: { id: 'media-1', collection: media!, data: {}, overrideAccess: false } as never,
+      collection: media!,
+      context: {},
+      operation: 'update',
+      req,
+    })
+
+    expect(findByID).toHaveBeenCalledTimes(1)
+    expect(fetchSpy).toHaveBeenCalledWith(
+      'http://localhost:8080/wp-content/uploads/2026/10/photo.jpg',
+      expect.objectContaining({ method: 'GET' }),
+    )
+    expect(req.file?.name).toBe('photo.jpg')
+    expect(req.file?.mimetype).toBe('image/jpeg')
+    expect(req.file?.data).toEqual(imageBytes)
+    expect(req.file?.size).toBe(imageBytes.byteLength)
+  })
+
+  it('beforeOperation skips fetching when focalPoint is unchanged and no crop is requested', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+    const plugin = wordpressMedia({
+      applicationPassword: 'secret pass 1234',
+      endpoint: 'https://media.example.com',
+      logging: { enabled: false },
+      username: 'media-admin',
+    })
+
+    const result = plugin(createBaseConfig())
+    const media = result.collections?.find((c) => c.slug === 'media')
+    const beforeOperation = media?.hooks?.beforeOperation?.[0]
+    const findByID = vi.fn(() =>
+      Promise.resolve({
+        id: 'media-1',
+        focalX: 50,
+        focalY: 50,
+        wordpress: { url: 'https://media.example.com/wp-content/uploads/2026/10/photo.jpg' },
+      }),
+    )
+
+    const req = {
+      payload: { findByID },
+      query: { uploadEdits: { focalPoint: { x: 50, y: 50 } } },
+      user: { id: 'u1' },
+    } as unknown as PayloadRequest
+
+    await beforeOperation!({
+      args: { id: 'media-1', collection: media!, data: {}, overrideAccess: false } as never,
+      collection: media!,
+      context: {},
+      operation: 'update',
+      req,
+    })
+
+    expect(findByID).toHaveBeenCalledTimes(1)
+    expect(fetchSpy).not.toHaveBeenCalled()
+    expect(req.file).toBeUndefined()
+  })
 })
